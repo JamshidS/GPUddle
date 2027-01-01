@@ -23,6 +23,7 @@ import (
 	"github.com/JamshidS/GPUddle/internal/client"
 	"github.com/JamshidS/GPUddle/internal/gpu"
 	"github.com/JamshidS/GPUddle/internal/job"
+	"github.com/JamshidS/GPUddle/internal/llama"
 	"github.com/JamshidS/GPUddle/internal/proto"
 )
 
@@ -36,6 +37,7 @@ type pool struct {
 	mu    sync.Mutex // one input download at a time
 	// blender is nil until one is found.
 	blender atomic.Pointer[blender.Runtime]
+	llama   atomic.Pointer[llama.Runtime] // likewise
 }
 
 func (p *pool) work(ctx context.Context, g gpu.GPU) {
@@ -117,6 +119,9 @@ func retry(ctx context.Context, f func() error) error {
 }
 
 func (p *pool) run(ctx context.Context, g gpu.GPU, c proto.Claim, units *atomic.Int64) error {
+	if c.Kind == proto.KindModel {
+		return p.lend(ctx, g, c, units)
+	}
 	in, err := p.input(ctx, c.JobID)
 	if err != nil {
 		return fmt.Errorf("get input: %w", err)

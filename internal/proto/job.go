@@ -15,6 +15,10 @@ const (
 const (
 	KindBlender = "blender"
 	KindCommand = "command"
+	// KindModel lends GPUs to a language model running on the sender. It has
+	// one chunk per GPU, and a chunk is ready once its unit is done. The job
+	// lasts while the sender keeps asking for its state.
+	KindModel = "model"
 )
 
 // Job and chunk states.
@@ -34,7 +38,9 @@ type JobSpec struct {
 	// File is the .blend file inside the input archive.
 	File string `json:"file,omitempty"`
 	// Argv is the command; {start} {end} {step} {out} {gpu} are filled in.
-	Argv   []string `json:"argv,omitempty"`
+	Argv []string `json:"argv,omitempty"`
+	// Host is the node that runs the model and uses its own GPUs directly.
+	Host   string   `json:"host,omitempty"`
 	Step   int      `json:"step"`
 	Nodes  []string `json:"nodes"` // IDs of the nodes that may take part
 	Chunks []Chunk  `json:"chunks"`
@@ -82,6 +88,7 @@ type Claim struct {
 	Kind  string   `json:"kind"`
 	File  string   `json:"file"`
 	Argv  []string `json:"argv"`
+	Host  string   `json:"host,omitempty"`
 	Step  int      `json:"step"`
 	Chunk Chunk    `json:"chunk"`
 }

@@ -39,6 +39,8 @@ const usage = `gpuddle - pool the GPUs of several machines
                       render on all machines and collect the frames here
   gpuddle run [-s 1] [-e 10] [-split ...] [-i input] [-o folder] -- <command>
                       run any command in parts; {start} {end} {out} {gpu} are filled in
+  gpuddle model [-port 8080] [-split ...] <file.gguf> [-- llama-server options]
+                      run one language model on the GPUs of all machines
   gpuddle jobs          list jobs
   gpuddle cancel <job>  stop a job
   gpuddle fetch <job> <folder>
@@ -79,6 +81,8 @@ func main() {
 		err = runRender(ctx, args)
 	case "run":
 		err = runCommand(ctx, args)
+	case "model":
+		err = runModel(ctx, args)
 	case "jobs":
 		err = runJobs(ctx)
 	case "fetch":
@@ -303,6 +307,9 @@ func printStatus(out io.Writer, nodes []proto.Node) {
 		tools := strings.Join(n.Tools, ",")
 		if n.Blender != "" {
 			tools += " (Blender " + n.Blender + ")"
+		}
+		if n.Llama != "" {
+			tools += " (llama.cpp " + n.Llama + ")"
 		}
 		if len(n.GPUs) == 0 {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t-\t-\t-\t%s\n", n.Hostname, state, rtt, "none", tools)

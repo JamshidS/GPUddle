@@ -21,7 +21,7 @@ import (
 )
 
 // Programs the planned drivers rely on.
-var knownTools = []string{"ffmpeg", "blender", "node", "llama", "ggml-rpc-server"}
+var knownTools = []string{"ffmpeg", "blender", "node"}
 
 func Tools() []string {
 	var found []string
@@ -70,6 +70,7 @@ func Run(ctx context.Context, cl *client.Client, nodeID string) error {
 	defer workers.Wait() // lets running programs be stopped first
 	working := map[string]bool{}
 	go p.watchBlender(ctx)
+	go p.watchLlama(ctx)
 	tick := time.NewTicker(proto.HeartbeatInterval)
 	defer tick.Stop()
 	var rtt float64
@@ -81,6 +82,10 @@ func Run(ctx context.Context, cl *client.Client, nodeID string) error {
 			if b.Module {
 				hb.Tools = append(hb.Tools, "bpy")
 			}
+		}
+		if l := p.llama.Load(); l != nil {
+			hb.Llama = l.Version
+			hb.Tools = append(hb.Tools, "llama.cpp")
 		}
 		qctx, cancel := context.WithTimeout(ctx, proto.HeartbeatInterval)
 		gpus, err := gpu.Discover(qctx)

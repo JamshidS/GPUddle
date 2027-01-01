@@ -25,6 +25,7 @@ type Heartbeat struct {
 	GPUs     []gpu.GPU `json:"gpus"`
 	Tools    []string  `json:"tools"`
 	Blender  string    `json:"blender,omitempty"` // version, e.g. "5.2.6"
+	Llama    string    `json:"llama,omitempty"`   // llama.cpp version
 	// RTTMs is the previous heartbeat's round trip; 0 until one is measured.
 	RTTMs float64 `json:"rtt_ms"`
 	Error string  `json:"error,omitempty"`

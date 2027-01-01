@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPUddle</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f6f4,#141714);--card:light-dark(#fff,#1d211d);--line:light-dark(#dcdfd9,#323832);--dim:light-dark(#5d655c,#9aa498);--ok:light-dark(#1f7a4a,#5cc98c);--bad:light-dark(#b23b2e,#f0897c)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1000px;padding:32px 20px;background:var(--bg);font:15px/1.5 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:4px 20px;align-items:baseline;margin-bottom:24px}
+h1{font-size:22px;margin:0}
+h2{font-size:16px;margin:0;overflow-wrap:anywhere}
+#sum,.dim{color:var(--dim)}
+#msg{color:var(--bad)}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin-bottom:14px}
+section.off{opacity:.6}
+.head{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}
+.on{color:var(--ok)}.offline,.err{color:var(--bad)}
+.gpu{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,2fr) auto;gap:4px 18px;align-items:center;border-top:1px solid var(--line);margin-top:12px;padding-top:12px;font-variant-numeric:tabular-nums}
+meter,progress{width:100%;height:14px}
+@media(max-width:600px){.gpu{grid-template-columns:1fr}}
+</style>
+<header><h1>GPUddle</h1><span id="sum">Loading…</span><span id="msg" role="status"></span></header>
+<div id="jobs"></div>
+<main id="nodes"></main>
+<script>
+const $=id=>document.getElementById(id)
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const gb=m=>(m/1024).toFixed(1)
+const val=(v,u)=>v<0?'?':v+u
+function draw(nodes){
+  const on=nodes.filter(n=>n.online),gpus=on.flatMap(n=>n.gpus??[])
+  const sum=k=>gb(gpus.reduce((a,g)=>a+Math.max(g[k],0),0))
+  $('sum').textContent=`${on.length}/${nodes.length} machines online, ${gpus.length} GPUs, ${sum('mem_free_mib')} of ${sum('mem_total_mib')} GB VRAM free`
+  $('nodes').replaceChildren(...nodes.map(n=>{
+    const s=el('section',n.online?'':'off'),h=el('div','head')
+    h.append(el('h2','',n.hostname),el('span',n.online?'on':'offline',n.online?'online':'offline'))
+    h.append(el('span','dim',[n.os,n.online&&n.rtt_ms>0&&n.rtt_ms.toFixed(1)+' ms',(n.tools??[]).join(', '),n.blender&&'Blender '+n.blender].filter(Boolean).join(' · ')))
+    s.append(h)
+    if(n.error)s.append(el('div','err',n.error))
+    if(!n.gpus?.length)s.append(el('div','dim','No GPU found'))
+    for(const g of n.gpus??[]){
+      const r=el('div','gpu'),m=el('meter'),known=g.mem_free_mib>=0,used=known?g.mem_total_mib-g.mem_free_mib:0
+      m.max=g.mem_total_mib;m.value=used;m.setAttribute('aria-label','VRAM used')
+      const mem=el('div');mem.append(m,el('div','dim',`${known?gb(used):'?'} of ${gb(g.mem_total_mib)} GB VRAM used`))
+      r.append(el('strong','',`${g.index}: ${g.name.replace('NVIDIA GeForce ','')}`),mem,el('span','',`${val(g.util_percent,'%')} load · ${val(g.temp_c,'°C')}`))
+      s.append(r)
+    }
+    return s}))
+  if(!nodes.length)$('nodes').append(el('p','dim','No machines yet. Run "gpuddle agent" on each machine.'))
+}
+function drawJobs(jobs){
+  $('jobs').replaceChildren(...jobs.map(j=>{
+    const s=el('section'),h=el('div','head'),p=el('progress'),by={}
+    let done=0,total=0
+    for(const c of j.chunks){total+=c.units;done+=c.units_done;if(c.runs_on)by[c.runs_on]=(by[c.runs_on]??0)+c.units_done}
+    h.append(el('h2','',j.name),el('span',j.state=='failed'?'err':'on',j.state),el('span','dim',`job ${j.id} from ${j.sender}`))
+    p.max=total;p.value=done;p.setAttribute('aria-label','Job progress')
+    s.append(h,p,el('div','dim',[`${done} of ${total}`,...Object.entries(by).map(([n,d])=>`${n}: ${d}`)].join(' · ')))
+    if(j.error)s.append(el('div','err',j.error))
+    return s}))
+}
+const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error((await r.text()).trim());return r.json()}
+async function tick(){
+  try{const [n,j]=await Promise.all([get('/api/nodes'),get('/api/jobs')]);draw(n);drawJobs(j);$('msg').textContent=''}
+  catch(e){$('msg').textContent='Not updating: '+e.message}
+  setTimeout(tick,3000)
+}
+tick()
+</script>
+</html>

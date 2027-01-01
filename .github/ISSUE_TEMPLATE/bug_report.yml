@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in GPUddle doesn't work as expected.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please search [existing issues](https://github.com/JamshidS/GPUddle/issues) first.
+        **Never paste your join code.** It contains the cluster secret.
+        **Security problem?** Follow [SECURITY.md](https://github.com/JamshidS/GPUddle/blob/master/SECURITY.md) instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Joining and connection, Blender renders, gpuddle run, Splitting and scheduling, Web panel, GPU detection, Docs, Other / not sure]
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. gpuddle up on both machines
+        2. gpuddle render scene.blend -split 60:40
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output of `gpuddle status` and any error
+      description: Remove anything private first, such as host names, paths and the join code.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: git rev-parse --short HEAD
+    validations:
+      required: true
+  - type: textarea
+    id: machines
+    attributes:
+      label: Machines
+      description: Operating system, GPU, driver and Blender version of each machine.
+      placeholder: |
+        Windows 11, RTX 4060 Laptop, driver 610.91, Blender 4.5.18
+        Ubuntu 24.04, RTX 4050 Laptop, driver 580.196, Blender 4.5.18
+    validations:
+      required: true

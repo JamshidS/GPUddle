@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: gofmt
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then echo "Run gofmt -w on:"; echo "$files"; exit 1; fi
+      - run: go vet ./...
+      - run: GOOS=windows go vet ./...
+      - run: python3 -m py_compile internal/blender/*.py
+      - run: node --check internal/remotion/driver.mjs
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+      - name: Race detector
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -race ./...
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/gpuddle-linux-amd64 ./cmd/gpuddle
+      - run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o dist/gpuddle-windows-amd64.exe ./cmd/gpuddle
+      - run: ./dist/gpuddle-linux-amd64 help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpuddle
+          path: dist/

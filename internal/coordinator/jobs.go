@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +34,7 @@ type job struct {
 	failures []map[string]int // per chunk: node ID to count
 	strikes  map[string]int   // per node: failures in a row
 	resting  map[string]time.Time
+	asked    time.Time // when the sender last asked; model jobs only
 }
 
 // upload is a result file that is not final yet.
@@ -49,6 +52,7 @@ type claim struct {
 	gpu     string
 	seen    time.Time
 	outputs map[string]upload
+	dials   chan chan net.Conn // streams waiting for this worker
 }
 
 func (c *Coordinator) jobRoutes(mux *http.ServeMux) {
@@ -59,6 +63,8 @@ func (c *Coordinator) jobRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+proto.JobsPath+"/{id}/input", c.putInput)
 	mux.HandleFunc("GET "+proto.JobsPath+"/{id}/input", c.getInput)
 	mux.HandleFunc("GET "+proto.JobsPath+"/{id}/output/{name...}", c.getOutput)
+	mux.HandleFunc("GET "+proto.JobsPath+"/{id}/tunnel/{chunk}", c.dialWorker)
+	mux.HandleFunc("GET "+proto.ClaimsPath+"/{id}/tunnel", c.acceptTunnel)
 	mux.HandleFunc("POST "+proto.ClaimPath, c.claimChunk)
 	mux.HandleFunc("POST "+proto.ClaimsPath+"/{id}/ping", c.ping)
 	mux.HandleFunc("PUT "+proto.ClaimsPath+"/{id}/output/{name...}", c.putOutput)
@@ -113,6 +119,8 @@ func (c *Coordinator) createJob(w http.ResponseWriter, r *http.Request) {
 		valid = valid && filepath.IsLocal(spec.File)
 	case proto.KindCommand:
 		valid = valid && len(spec.Argv) > 0
+	case proto.KindModel:
+		valid = valid && !slices.ContainsFunc(spec.Chunks, func(ch proto.Chunk) bool { return ch.Node == "" || ch.Units != 1 })
 	default:
 		valid = false
 	}
@@ -127,6 +135,9 @@ func (c *Coordinator) createJob(w http.ResponseWriter, r *http.Request) {
 	for i, ch := range spec.Chunks {
 		j.status.Chunks = append(j.status.Chunks, proto.ChunkStatus{Chunk: ch, State: proto.Pending})
 		j.failures[i] = map[string]int{}
+	}
+	if spec.Kind == proto.KindModel {
+		j.status.State, j.asked = proto.Running, c.now() // the model file stays with the sender
 	}
 	j.dir = filepath.Join(c.dir, j.status.ID)
 	if err := os.MkdirAll(filepath.Join(j.dir, "out"), 0o700); err != nil {
@@ -177,6 +188,7 @@ func (c *Coordinator) getJob(w http.ResponseWriter, r *http.Request) {
 	j := c.find(r.PathValue("id"))
 	var s proto.Job
 	if j != nil {
+		j.asked = c.now()
 		s = j.snapshot()
 	}
 	c.mu.Unlock()
@@ -282,8 +294,14 @@ func (c *Coordinator) online(node string) bool {
 	return ok && c.now().Sub(n.LastSeen) <= proto.OfflineAfter
 }
 
-// expire returns chunks of silent workers to the queue.
+// expire returns chunks of silent workers to the queue, and frees the GPUs of
+// models whose sender is gone.
 func (c *Coordinator) expire() {
+	for _, j := range slices.Clone(c.jobs) {
+		if j.spec.Kind == proto.KindModel && c.now().Sub(j.asked) > proto.LeaseTimeout {
+			c.drop(j)
+		}
+	}
 	for _, cl := range c.claims {
 		if c.now().Sub(cl.seen) > proto.LeaseTimeout {
 			c.requeue(cl, fmt.Sprintf("%s stopped responding; its chunk goes to another GPU", c.nodes[cl.node].Hostname))
@@ -297,6 +315,13 @@ func (c *Coordinator) expire() {
 func (c *Coordinator) requeue(cl *claim, why string) {
 	delete(c.claims, cl.id)
 	j := cl.job
+	if j.spec.Kind == proto.KindModel {
+		// A model cannot lose a part and go on.
+		j.status.State, j.status.Error = proto.Failed, why
+		c.releaseAll(j)
+		log.Printf("job %s failed: %s", j.status.ID, why)
+		return
+	}
 	j.warn(why)
 	ch := &j.status.Chunks[cl.chunk]
 	if n := ch.UnitsDone; n > 0 {
@@ -363,6 +388,9 @@ func (j *job) warn(s string) {
 // it is reserved for. It avoids nodes where it failed, and nodes resting after
 // repeated failures, as long as another node can take it.
 func (c *Coordinator) mayRun(j *job, chunk int, node string) bool {
+	if j.spec.Kind == proto.KindModel {
+		return j.status.Chunks[chunk].Node == node
+	}
 	usable := func(n string) bool {
 		return c.online(n) && j.failures[chunk][n] == 0 && !c.now().Before(j.resting[n])
 	}
@@ -395,11 +423,12 @@ func (c *Coordinator) claimChunk(w http.ResponseWriter, r *http.Request) {
 			if ch.State != proto.Pending || !c.mayRun(j, i, req.NodeID) {
 				continue
 			}
-			cl := &claim{id: newID(16), job: j, chunk: i, node: req.NodeID, gpu: req.GPU, seen: c.now(), outputs: map[string]upload{}}
+			cl := &claim{id: newID(16), job: j, chunk: i, node: req.NodeID, gpu: req.GPU, seen: c.now(),
+				outputs: map[string]upload{}, dials: make(chan chan net.Conn)}
 			c.claims[cl.id] = cl
 			ch.State, ch.RunsOn = proto.Running, c.nodes[req.NodeID].Hostname
 			reply(w, proto.Claim{ID: cl.id, JobID: j.status.ID, Name: j.spec.Name, Kind: j.spec.Kind,
-				File: j.spec.File, Argv: j.spec.Argv, Step: j.spec.Step, Chunk: ch.Chunk})
+				File: j.spec.File, Argv: j.spec.Argv, Host: j.spec.Host, Step: j.spec.Step, Chunk: ch.Chunk})
 			return
 		}
 	}
@@ -500,6 +529,11 @@ func (c *Coordinator) finish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, ch := cl.job, &cl.job.status.Chunks[cl.chunk]
+	if j.spec.Kind == proto.KindModel {
+		c.requeue(cl, c.nodes[cl.node].Hostname+": "+cmp.Or(res.Error, "stopped sharing its GPU"))
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if res.Error != "" {
 		host := c.nodes[cl.node].Hostname
 		if ch.UnitsDone > 0 {
